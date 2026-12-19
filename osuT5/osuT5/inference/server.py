@@ -666,6 +666,7 @@ class InferenceClient:
         self._server_thread = None
         self._server_ready = threading.Event()
         self._server_error = None
+        torch.multiprocessing.set_sharing_strategy("file_system")
 
     def __enter__(self):
         self._reconnect()
