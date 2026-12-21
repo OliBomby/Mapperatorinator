@@ -60,6 +60,8 @@ class InferenceConfig:
     temperature: float = 1.0  # Sampling temperature
     timing_temperature: float = 0.1  # Sampling temperature for timing
     mania_column_temperature: float = 0.5  # Sampling temperature for mania columns
+    mania_constraints: bool = True  # Block unplayable mania choices while sampling (key count, overlaps, impossible jacks)
+    mania_cleanup: bool = True  # Fix remaining mania overlaps, duplicates and too-short holds after generation
     taiko_hit_temperature: float = 0.5  # Sampling temperature for taiko hit types
     timeshift_bias: float = 0.0  # Logit bias for sampling timeshift tokens
     top_p: float = 0.95  # Top-p sampling threshold

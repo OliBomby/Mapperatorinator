@@ -144,6 +144,7 @@ class Processor(object):
         self.temperature = args.temperature
         self.timing_temperature = args.timing_temperature
         self.mania_column_temperature = args.mania_column_temperature
+        self.mania_constraints = getattr(args, 'mania_constraints', True)
         self.taiko_hit_temperature = args.taiko_hit_temperature
         self.do_sample = args.do_sample
         self.num_beams = args.num_beams
@@ -173,6 +174,7 @@ class Processor(object):
             timing_temperature=self.timing_temperature,
             mania_column_temperature=self.mania_column_temperature,
             taiko_hit_temperature=self.taiko_hit_temperature,
+            mania_constraints=self.mania_constraints,
         )
 
         if isinstance(self.model, InferenceClient):

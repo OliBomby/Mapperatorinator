@@ -311,6 +311,7 @@ def model_generate_compiled(model, tokenizer, model_kwargs, generate_kwargs):
     timing_temperature = generate_kwargs.pop('timing_temperature', temperature)
     mania_column_temperature = generate_kwargs.pop('mania_column_temperature', temperature)
     taiko_hit_temperature = generate_kwargs.pop('taiko_hit_temperature', temperature)
+    mania_constraints = generate_kwargs.pop('mania_constraints', False)
     lookback_time = generate_kwargs.pop('lookback_time', 0.0)
     lookahead_time = generate_kwargs.pop('lookahead_time', 0.0)
     context_type = generate_kwargs.pop('context_type', None)
@@ -334,7 +335,7 @@ def model_generate_compiled(model, tokenizer, model_kwargs, generate_kwargs):
     logits_processor_list = build_logits_processors(
         tokenizer, cfg_scale, timeshift_bias, types_first, temperature,
         timing_temperature, mania_column_temperature, taiko_hit_temperature,
-        lookback_time, device,
+        lookback_time, device, mania_constraints,
     )
     # Hoist MonotonicTimeShift out of the per-step list into an O(1) incremental
     # masker. Only safe without CFG (CFG merges the 2-stream logits before the

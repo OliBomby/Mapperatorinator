@@ -14,6 +14,7 @@ from slider import TimingPoint, Beatmap
 from config import InferenceConfig
 from .slider_path import SliderPath
 from .timing_points_change import TimingPointsChange, sort_timing_points
+from .mania_cleanup import clean_mania_hit_objects
 from ..dataset.data_utils import get_groups, Group, get_median_mpb, BEAT_TYPES, TIMED_EVENTS
 from ..tokenizer import Event, EventType
 
@@ -134,6 +135,7 @@ class Postprocessor(object):
         self.types_first = args.train.data.types_first
         self.has_pos = args.train.data.add_positions
         self.mania_bpm_normalized_scroll_speed = args.train.data.mania_bpm_normalized_scroll_speed
+        self.mania_cleanup = getattr(args, 'mania_cleanup', True)
         self.start_time = args.start_time
         self.end_time = args.end_time
         self.has_sv = args.train.data.add_sv
@@ -463,6 +465,16 @@ class Postprocessor(object):
         if len(timing) > 0:
             first_timing_point = next(tp for tp in timing if tp.parent is None)
             timing = [tp for tp in timing if tp.offset >= first_timing_point.offset]
+
+        if beatmap_config.mode == 3 and self.mania_cleanup and len(timing) > 0:
+            def beat_length_at(t: int) -> float:
+                tp = self.timing_point_at(timedelta(milliseconds=t), timing)
+                return (tp if tp.parent is None else tp.parent).ms_per_beat
+
+            hit_object_strings, cleanup_stats = clean_mania_hit_objects(
+                hit_object_strings, int(beatmap_config.circle_size), beat_length_at)
+            if any(cleanup_stats.values()):
+                self.logger.info(f"Mania cleanup: {cleanup_stats}")
 
         # Holds are completed in end-time order, which may differ from their
         # start-time order when different columns overlap.

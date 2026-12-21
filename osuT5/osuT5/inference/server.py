@@ -15,6 +15,7 @@ from .logit_processors import ConditionalTemperatureLogitsWarper, get_beat_type_
     get_mania_type_tokens, get_scroll_speed_tokens, TimeshiftBias, LookbackBiasLogitsWarper, \
     MonotonicTimeShiftLogitsProcessor
 from .cache_utils import get_cache
+from .mania_constraints import ManiaConstraintLogitsProcessor
 from ..model import Mapperatorinator
 from ..tokenizer import Tokenizer
 
@@ -87,7 +88,7 @@ def get_eos_token_id(tokenizer, lookback_time: float = 0, lookahead_time: float 
 
 def build_logits_processors(tokenizer, cfg_scale, timeshift_bias, types_first,
                             temperature, timing_temperature, mania_column_temperature,
-                            taiko_hit_temperature, lookback_time, device):
+                            taiko_hit_temperature, lookback_time, device, mania_constraints=False):
     """Create the logits processors used by every generate path."""
     logits_processor_list = LogitsProcessorList()
     if cfg_scale > 1.0:
@@ -116,6 +117,11 @@ def build_logits_processors(tokenizer, cfg_scale, timeshift_bias, types_first,
         ))
     else:
         logits_processor_list.append(TemperatureLogitsWarper(temperature))
+    if mania_constraints:
+        logits_processor_list.append(ManiaConstraintLogitsProcessor(
+            tokenizer, types_first,
+            column_temperature_ratio=temperature / mania_column_temperature if mania_column_temperature > 0 else 1.0,
+        ))
     if lookback_time > 0:
         logits_processor_list.append(LookbackBiasLogitsWarper(lookback_time, tokenizer, types_first, device))
     return logits_processor_list
@@ -256,6 +262,7 @@ def model_generate(model, tokenizer, model_kwargs, generate_kwargs):
     timing_temperature = generate_kwargs.pop('timing_temperature', temperature)
     mania_column_temperature = generate_kwargs.pop('mania_column_temperature', temperature)
     taiko_hit_temperature = generate_kwargs.pop('taiko_hit_temperature', temperature)
+    mania_constraints = generate_kwargs.pop('mania_constraints', False)
     lookback_time = generate_kwargs.pop('lookback_time', 0.0)
     lookahead_time = generate_kwargs.pop('lookahead_time', 0.0)
     context_type = generate_kwargs.pop('context_type', None)
@@ -266,7 +273,7 @@ def model_generate(model, tokenizer, model_kwargs, generate_kwargs):
     logits_processor_list = build_logits_processors(
         tokenizer, cfg_scale, timeshift_bias, types_first, temperature,
         timing_temperature, mania_column_temperature, taiko_hit_temperature,
-        lookback_time, model.device,
+        lookback_time, model.device, mania_constraints,
     )
 
     # Prepare cache

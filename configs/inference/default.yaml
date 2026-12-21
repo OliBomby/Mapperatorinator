@@ -47,6 +47,8 @@ cfg_scale: 1.0              # Scale of classifier-free guidance
 temperature: 1.0        # Sampling temperature
 timing_temperature: 0.1 # Sampling temperature for timing
 mania_column_temperature: 0.8 # Sampling temperature for mania columns
+mania_constraints: true  # Block unplayable mania choices while sampling (key count, overlaps, impossible jacks)
+mania_cleanup: true      # Fix remaining mania overlaps, duplicates and too-short holds after generation
 taiko_hit_temperature: 0.8    # Sampling temperature for taiko hit types
 timeshift_bias: 0.0        # Logit bias for sampling timeshift tokens
 top_p: 0.95              # Top-p sampling threshold
