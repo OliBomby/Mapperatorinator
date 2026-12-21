@@ -569,6 +569,9 @@ class Postprocessor(object):
     list[TimingPoint]:
         """Set a BPM-normalized scroll speed change at a specific time."""
         def apply_norm(td, r, t):
+            if not median_mpb:
+                # No usable redline to normalize against: keep the raw scroll speed.
+                return self.set_sv(td, normalized_scroll_speed, t)
             scroll_speed = normalized_scroll_speed * r.ms_per_beat / median_mpb
             return self.set_sv(td, scroll_speed, t)
 
