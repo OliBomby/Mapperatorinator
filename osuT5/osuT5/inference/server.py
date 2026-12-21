@@ -88,8 +88,14 @@ def get_eos_token_id(tokenizer, lookback_time: float = 0, lookahead_time: float 
 
 def build_logits_processors(tokenizer, cfg_scale, timeshift_bias, types_first,
                             temperature, timing_temperature, mania_column_temperature,
-                            taiko_hit_temperature, lookback_time, device, mania_constraints=False):
-    """Create the logits processors used by every generate path."""
+                            taiko_hit_temperature, lookback_time, device, mania_constraints=False,
+                            mania_keycount=None, append_only=False):
+    """Create the logits processors used by every generate path.
+
+    ``mania_constraints`` should only be set for osu!mania map generation. ``append_only``
+    means every row is only ever extended by one token in place, never reordered (no beam
+    search), so stateful processors can skip checking the history they have already seen.
+    """
     logits_processor_list = LogitsProcessorList()
     if cfg_scale > 1.0:
         logits_processor_list.append(ClassifierFreeGuidanceLogitsProcessor(cfg_scale))
@@ -119,8 +125,7 @@ def build_logits_processors(tokenizer, cfg_scale, timeshift_bias, types_first,
         logits_processor_list.append(TemperatureLogitsWarper(temperature))
     if mania_constraints:
         logits_processor_list.append(ManiaConstraintLogitsProcessor(
-            tokenizer, types_first,
-            column_temperature_ratio=temperature / mania_column_temperature if mania_column_temperature > 0 else 1.0,
+            tokenizer, types_first, keycount=mania_keycount, verify_prefix=not append_only,
         ))
     if lookback_time > 0:
         logits_processor_list.append(LookbackBiasLogitsWarper(lookback_time, tokenizer, types_first, device))
@@ -263,6 +268,7 @@ def model_generate(model, tokenizer, model_kwargs, generate_kwargs):
     mania_column_temperature = generate_kwargs.pop('mania_column_temperature', temperature)
     taiko_hit_temperature = generate_kwargs.pop('taiko_hit_temperature', temperature)
     mania_constraints = generate_kwargs.pop('mania_constraints', False)
+    mania_keycount = generate_kwargs.pop('mania_keycount', None)
     lookback_time = generate_kwargs.pop('lookback_time', 0.0)
     lookahead_time = generate_kwargs.pop('lookahead_time', 0.0)
     context_type = generate_kwargs.pop('context_type', None)
@@ -273,7 +279,8 @@ def model_generate(model, tokenizer, model_kwargs, generate_kwargs):
     logits_processor_list = build_logits_processors(
         tokenizer, cfg_scale, timeshift_bias, types_first, temperature,
         timing_temperature, mania_column_temperature, taiko_hit_temperature,
-        lookback_time, model.device, mania_constraints,
+        lookback_time, model.device, mania_constraints, mania_keycount,
+        append_only=generate_kwargs.get('num_beams', 1) == 1,
     )
 
     # Prepare cache

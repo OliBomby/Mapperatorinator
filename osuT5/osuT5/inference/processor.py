@@ -158,6 +158,7 @@ class Processor(object):
         # InferenceClient this flag lives on the server instead.
         self.fast_decoder_loop = args.fast_decoder_loop
         self.last_generation_stats: dict[str, float | int] | None = None
+        self._mania_keycount: int | None = None  # set by generate() for osu!mania
 
     def model_generate(self, model_kwargs, **generate_kwargs: Any) -> Any:
         generate_kwargs2 = generate_kwargs | dict(
@@ -174,7 +175,11 @@ class Processor(object):
             timing_temperature=self.timing_temperature,
             mania_column_temperature=self.mania_column_temperature,
             taiko_hit_temperature=self.taiko_hit_temperature,
-            mania_constraints=self.mania_constraints,
+            # Only for osu!mania map generation: V32 shares one vocabulary across modes
+            # and contexts, and the constraints only make sense for mania hit objects.
+            mania_constraints=self.mania_constraints and self._mania_keycount is not None
+            and generate_kwargs.get('context_type', ContextType.MAP.value) == ContextType.MAP.value,
+            mania_keycount=self._mania_keycount,
         )
 
         if isinstance(self.model, InferenceClient):
@@ -228,6 +233,7 @@ class Processor(object):
             events: List of Event object lists.
             event_times: Corresponding event times of Event object lists in miliseconds.
         """
+        self._mania_keycount = int(generation_config.keycount) if generation_config.gamemode == 3 else None
         gen_in_context, gen_out_context, req_special_tokens = self._get_viable_template(
             in_context=in_context,
             out_context=out_context,

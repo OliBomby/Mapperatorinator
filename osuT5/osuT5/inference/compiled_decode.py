@@ -27,6 +27,7 @@ from .cache_utils import get_cache
 from .server import get_eos_token_id, _build_generation_stats, build_logits_processors, model_generate
 from ..event import ContextType, EventType
 from .logit_processors import MonotonicTimeShiftLogitsProcessor
+from .mania_constraints import CUDAGraphManiaMask, ManiaConstraintLogitsProcessor
 
 
 class CaptureError(RuntimeError):
@@ -208,13 +209,23 @@ class CUDAGraphDecoder:
 # Module-level cache of (decoder, cache) keyed by (model, batch_size, cfg, cache_len)
 # so one graph is captured per cache-length bucket and reused across windows.
 _decoder_cache = {}
+# osu!mania constraint graphs, captured once per decoder (they mask its logits buffer)
+_mania_mask_cache = {}
 
 
 def clear_decoder_cache(model):
     """Release captured graphs and their model references when a server stops."""
-    for key in list(_decoder_cache):
-        if key[0] == id(model):
-            del _decoder_cache[key]
+    for cache in (_decoder_cache, _mania_mask_cache):
+        for key in list(cache):
+            if key[0] == id(model):
+                del cache[key]
+
+
+def _get_mania_mask(model, decoder, proc):
+    key = (id(model), id(decoder), proc.types_first, proc.min_gap)
+    if key not in _mania_mask_cache:
+        _mania_mask_cache[key] = CUDAGraphManiaMask(proc, decoder.static_logits)
+    return _mania_mask_cache[key]
 
 # Decoder self-attention cache-length buckets. A static cache attends over its
 # full allocated length every decode step, so we pick the smallest bucket that
@@ -312,6 +323,7 @@ def model_generate_compiled(model, tokenizer, model_kwargs, generate_kwargs):
     mania_column_temperature = generate_kwargs.pop('mania_column_temperature', temperature)
     taiko_hit_temperature = generate_kwargs.pop('taiko_hit_temperature', temperature)
     mania_constraints = generate_kwargs.pop('mania_constraints', False)
+    mania_keycount = generate_kwargs.pop('mania_keycount', None)
     lookback_time = generate_kwargs.pop('lookback_time', 0.0)
     lookahead_time = generate_kwargs.pop('lookahead_time', 0.0)
     context_type = generate_kwargs.pop('context_type', None)
@@ -335,7 +347,7 @@ def model_generate_compiled(model, tokenizer, model_kwargs, generate_kwargs):
     logits_processor_list = build_logits_processors(
         tokenizer, cfg_scale, timeshift_bias, types_first, temperature,
         timing_temperature, mania_column_temperature, taiko_hit_temperature,
-        lookback_time, device, mania_constraints,
+        lookback_time, device, mania_constraints, mania_keycount, append_only=True,
     )
     # Hoist MonotonicTimeShift out of the per-step list into an O(1) incremental
     # masker. Only safe without CFG (CFG merges the 2-stream logits before the
@@ -348,6 +360,15 @@ def model_generate_compiled(model, tokenizer, model_kwargs, generate_kwargs):
         if len(rest) != len(logits_processor_list):  # one was actually removed
             mono_mask = _IncrementalMonotonicMask(tokenizer, device)
             logits_processor_list = rest
+    # Likewise drive the osu!mania constraints directly, as CUDA graphs over the decoder's
+    # logits buffer. They only mask column and type tokens, so applying them before the
+    # temperature and lookback processors gives the same result as applying them after.
+    mania_proc = None
+    if cfg_scale <= 1:
+        found = [p for p in logits_processor_list if isinstance(p, ManiaConstraintLogitsProcessor) and p.enabled]
+        if found:
+            mania_proc = found[0]
+            logits_processor_list = LogitsProcessorList([p for p in logits_processor_list if p is not mania_proc])
 
     prompt_len = decoder_input_ids.shape[1]
     b0 = decoder_input_ids.shape[0]
@@ -374,6 +395,11 @@ def model_generate_compiled(model, tokenizer, model_kwargs, generate_kwargs):
         decoder.set_encoder_hidden(enc_hidden)  # write this window's encoder state
         if mono_mask is not None:
             mono_mask.init_from_prompt(decoder_input_ids)  # reset per (re)attempt
+        mania_mask = None
+        if mania_proc is not None:
+            # Fresh state for every attempt at the window, including the larger-cache retry.
+            mania_mask = _get_mania_mask(model, decoder, mania_proc)
+            mania_mask.init(decoder_input_ids, mania_keycount)
 
         # 1. PREFILL (eager) — process the whole prompt, fill the cache. Must use
         # the SAME cache object the graph references so decode steps see it.
@@ -407,6 +433,8 @@ def model_generate_compiled(model, tokenizer, model_kwargs, generate_kwargs):
         while cur_len < win_max:
             if mono_mask is not None:
                 last_logits = mono_mask.apply(last_logits)
+            if mania_mask is not None:
+                last_logits = mania_mask.apply(last_logits)
             proc_logits = logits_processor_list(id_buffer[:, :cur_len], last_logits)
             # Temperature is already applied by logits_processor_list, so _sample
             # must NOT re-apply it — pass 1.0. It still handles top-p / top-k, which
@@ -417,6 +445,8 @@ def model_generate_compiled(model, tokenizer, model_kwargs, generate_kwargs):
             generated.append(next_token)
             if mono_mask is not None:
                 mono_mask.update(next_token)
+            if mania_mask is not None:
+                mania_mask.update(next_token)
             cur_len += 1
 
             if torch.isin(next_token, eos_t).any().item():

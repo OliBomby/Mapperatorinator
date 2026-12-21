@@ -6,8 +6,9 @@ import sys
 from collections import defaultdict
 from pathlib import Path
 
-MIN_HOLD_MS = 30     # holds shorter than this are effectively broken
-MIN_JACK_MS = 45     # same-column notes closer than this are unplayable
+# Same thresholds as the cleanup pass. Imported by path so this script needs no torch.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "osuT5" / "osuT5" / "inference"))
+from mania_cleanup import is_gap_too_short, is_hold_too_short  # noqa: E402
 
 
 def parse(path: Path):
@@ -44,12 +45,12 @@ def check(path: Path) -> dict:
                 stats["duplicate"] += 1
             elif t <= busy_until:
                 stats["overlap"] += 1   # note starts while a hold is still held
-            elif prev_t is not None and t - max(prev_t, busy_until) < MIN_JACK_MS:
-                stats["fast_jack"] += 1
+            elif prev_t is not None and is_gap_too_short(t - max(prev_t, busy_until)):
+                stats["fast_jack"] += 1   # too soon after the previous press or release
             if e is not None:
                 if e <= t:
                     stats["bad_hold"] += 1
-                elif e - t < MIN_HOLD_MS:
+                elif is_hold_too_short(e - t):
                     stats["short_hold"] += 1
             busy_until = max(busy_until, e if e is not None else t)
             prev_t = t
