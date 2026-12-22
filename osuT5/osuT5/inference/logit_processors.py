@@ -3,7 +3,7 @@ import torch.nn.functional as F
 from transformers import LogitsProcessor
 
 from osuT5.osuT5.dataset.data_utils import TIMED_EVENTS
-from osuT5.osuT5.event import EventType, Event
+from osuT5.osuT5.event import ContextType, EventType, Event
 from osuT5.osuT5.tokenizer import Tokenizer
 
 MILISECONDS_PER_SECOND = 1000
@@ -31,6 +31,43 @@ def get_mania_type_tokens(tokenizer: Tokenizer) -> tuple[int, ...]:
 def get_scroll_speed_tokens(tokenizer: Tokenizer) -> tuple[int, ...]:
     return tuple(range(tokenizer.event_start[EventType.SCROLL_SPEED], tokenizer.event_end[EventType.SCROLL_SPEED])
                  if EventType.SCROLL_SPEED in tokenizer.event_start else [])
+
+
+def get_sv_context_tokens(tokenizer: Tokenizer) -> tuple[int, ...]:
+    """Every token the SV context may contain: osu!mania scroll speed changes and the end tokens."""
+    if ContextType.SV not in tokenizer.context_sos or EventType.SCROLL_SPEED_CHANGE not in tokenizer.event_start:
+        return ()
+    tokens = [tokenizer.eos_id, tokenizer.context_eos[ContextType.SV]]
+    # The groups made by OsuParser.parse_scroll_speeds
+    for event_type in (EventType.TIME_SHIFT, EventType.SNAPPING, EventType.SCROLL_SPEED, EventType.SCROLL_SPEED_CHANGE):
+        if event_type in tokenizer.event_start:
+            tokens.extend(range(tokenizer.event_start[event_type], tokenizer.event_end[event_type]))
+    return tuple(tokens)
+
+
+class SVContextLogitsProcessor(LogitsProcessor):
+    """Only allow scroll speed changes in the SV context.
+
+    The model can slip into writing hit objects there, which it then keeps doing because
+    each window is prompted with the previous ones, and they end up in the map as extra notes.
+
+    With ``whole_sequence`` the entire generation is the SV context. Otherwise, one sequence
+    holds several contexts and the mask applies to the rows which are currently inside SV.
+    """
+    def __init__(self, tokenizer: Tokenizer, whole_sequence: bool, device):
+        self.whole_sequence = whole_sequence
+        self.sv_sos = tokenizer.context_sos[ContextType.SV]
+        self.sv_eos = tokenizer.context_eos[ContextType.SV]
+        self.blocked = torch.ones(tokenizer.vocab_size_out, dtype=torch.bool, device=device)
+        self.blocked[list(get_sv_context_tokens(tokenizer))] = False
+
+    def __call__(self, input_ids: torch.LongTensor, scores: torch.FloatTensor) -> torch.Tensor:
+        if self.whole_sequence:
+            return scores.masked_fill(self.blocked, -torch.inf)
+        # Inside SV when it has been opened more often than it has been closed
+        opened = (input_ids == self.sv_sos).sum(dim=-1, keepdim=True)
+        closed = (input_ids == self.sv_eos).sum(dim=-1, keepdim=True)
+        return scores.masked_fill(self.blocked & (opened > closed), -torch.inf)
 
 
 class TimeshiftBias(LogitsProcessor):
