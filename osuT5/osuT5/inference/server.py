@@ -13,7 +13,7 @@ from transformers.modeling_outputs import BaseModelOutput
 from ..event import EventType, ContextType
 from .logit_processors import ConditionalTemperatureLogitsWarper, get_beat_type_tokens, \
     get_mania_type_tokens, get_scroll_speed_tokens, TimeshiftBias, LookbackBiasLogitsWarper, \
-    MonotonicTimeShiftLogitsProcessor
+    MonotonicTimeShiftLogitsProcessor, SVContextLogitsProcessor, get_sv_context_tokens
 from .cache_utils import get_cache
 from .mania_constraints import ManiaConstraintLogitsProcessor
 from ..model import Mapperatorinator
@@ -89,18 +89,22 @@ def get_eos_token_id(tokenizer, lookback_time: float = 0, lookahead_time: float 
 def build_logits_processors(tokenizer, cfg_scale, timeshift_bias, types_first,
                             temperature, timing_temperature, mania_column_temperature,
                             taiko_hit_temperature, lookback_time, device, mania_constraints=False,
-                            mania_keycount=None, append_only=False):
+                            mania_keycount=None, append_only=False, context_type=None):
     """Create the logits processors used by every generate path.
 
     ``mania_constraints`` should only be set for osu!mania map generation. ``append_only``
     means every row is only ever extended by one token in place, never reordered (no beam
     search), so stateful processors can skip checking the history they have already seen.
+    ``context_type`` is the only context being generated, or None if there can be several.
     """
     logits_processor_list = LogitsProcessorList()
     if cfg_scale > 1.0:
         logits_processor_list.append(ClassifierFreeGuidanceLogitsProcessor(cfg_scale))
 
     logits_processor_list.append(MonotonicTimeShiftLogitsProcessor(tokenizer))
+
+    if context_type in (None, ContextType.SV) and get_sv_context_tokens(tokenizer):
+        logits_processor_list.append(SVContextLogitsProcessor(tokenizer, context_type == ContextType.SV, device))
 
     if timeshift_bias != 0:
         logits_processor_list.append(
@@ -280,7 +284,7 @@ def model_generate(model, tokenizer, model_kwargs, generate_kwargs):
         tokenizer, cfg_scale, timeshift_bias, types_first, temperature,
         timing_temperature, mania_column_temperature, taiko_hit_temperature,
         lookback_time, model.device, mania_constraints, mania_keycount,
-        append_only=generate_kwargs.get('num_beams', 1) == 1,
+        append_only=generate_kwargs.get('num_beams', 1) == 1, context_type=context_type,
     )
 
     # Prepare cache

@@ -348,6 +348,7 @@ def model_generate_compiled(model, tokenizer, model_kwargs, generate_kwargs):
         tokenizer, cfg_scale, timeshift_bias, types_first, temperature,
         timing_temperature, mania_column_temperature, taiko_hit_temperature,
         lookback_time, device, mania_constraints, mania_keycount, append_only=True,
+        context_type=context_type,
     )
     # Hoist MonotonicTimeShift out of the per-step list into an O(1) incremental
     # masker. Only safe without CFG (CFG merges the 2-stream logits before the
