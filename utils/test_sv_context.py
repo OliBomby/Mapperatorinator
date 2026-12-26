@@ -13,7 +13,6 @@ from types import SimpleNamespace
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import torch
-from huggingface_hub import snapshot_download
 from slider import TimingPoint
 
 from osuT5.osuT5.dataset.osu_parser import OsuParser
@@ -22,8 +21,7 @@ from osuT5.osuT5.inference.logit_processors import SVContextLogitsProcessor
 from osuT5.osuT5.inference.server import build_logits_processors
 from osuT5.osuT5.tokenizer import Tokenizer
 
-tok = Tokenizer.from_pretrained(os.path.join(
-    snapshot_download("OliBomby/Mapperatorinator-v32", allow_patterns=["gamemode=3/*"]), "gamemode=3"))
+tok = Tokenizer.from_pretrained("OliBomby/Mapperatorinator-v32", subfolder="gamemode=3")
 es, ee = tok.event_start, tok.event_end
 V = tok.vocab_size_out
 SOS, EOS = tok.context_sos, tok.context_eos
